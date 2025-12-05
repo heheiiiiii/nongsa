@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🌾 미니 픽셀 농장</title>
+    <style>
+        :root {
+            --dirt-color: #8b5e3c;
+            --tilled-color: #6b4e31;
+            --watered-color: #4a3728;
+            --ui-bg: #ffe4b5;
+            --btn-color: #d4a373;
+        }
+        body {
+            font-family: 'Courier New', monospace;
+            background-color: #2c3e50;
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+            user-select: none;
+        }
+        h1 { color: #f1c40f; text-shadow: 2px 2px #d35400; margin-bottom: 10px; }
+        #game-container {
+            display: flex;
+            gap: 20px;
+            background-color: var(--ui-bg);
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+            border: 4px solid #d35400;
+        }
+        #farm-grid {
+            display: grid;
+            grid-template-columns: repeat(6, 60px);
+            grid-template-rows: repeat(6, 60px);
+            gap: 5px;
+            background-color: #5d4037;
+            padding: 5px;
+            border-radius: 5px;
+        }
+        .tile {
+            width: 60px;
+            height: 60px;
+            background-color: var(--dirt-color);
+            border-radius: 4px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 32px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            border: 2px solid transparent;
+        }
+        .tile:hover { border-color: #f1c40f; }
+        .tile.tilled { background-color: var(--tilled-color); }
+        .tile.watered { background-color: var(--watered-color); }
+        
+        #sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            min-width: 200px;
+        }
+        .panel {
+            background: rgba(255,255,255,0.5);
+            padding: 15px;
+            border-radius: 10px;
+            border: 2px solid #d35400;
+        }
+        .stats span { display: block; font-size: 18px; font-weight: bold; }
+        button {
+            padding: 10px;
+            margin: 5px 0;
+            cursor: pointer;
+            font-family: inherit;
+            font-weight: bold;
+            background-color: var(--btn-color);
+            border: 2px solid #a67c52;
+            border-radius: 5px;
+            width: 100%;
+            text-align: left;
+            transition: 0.2s;
+        }
+        button:hover { background-color: #cba27a; }
+        button.active { background-color: #f1c40f; border-color: #d35400; }
+        #end-day-btn {
+            background-color: #e74c3c; color: white; text-align: center; font-size: 18px; margin-top: auto;
+        }
+        #end-day-btn:hover { background-color: #c0392b; }
+        .shop-btn span { float: right; font-size: 14px; color: #555; }
+    </style>
+</head>
+<body>
+    <h1>🌾 미니 픽셀 농장</h1>
+    <div id="game-container">
+        <div id="farm-grid"></div>
+        <div id="sidebar">
+            <div class="panel stats">
+                <span id="day-display">📅 1일차</span>
+                <span id="money-display">💰 50 G</span>
+            </div>
+            <div class="panel tools">
+                <strong>🛠️ 도구 선택</strong>
+                <button class="tool-btn active" onclick="selectTool('hoe')">🟫 괭이 (밭갈기)</button>
+                <button class="tool-btn" onclick="selectTool('water')">💧 물뿌리개</button>
+                <button class="tool-btn" onclick="selectTool('hand')">🤲 수확하기</button>
+            </div>
+            <div class="panel shop">
+                <strong>🏪 씨앗 상점 (클릭해서 심기)</strong>
+                <button class="tool-btn shop-btn" onclick="selectTool('seed_tomato')">🍅 토마토 씨앗 <span>(10G)</span></button>
+                <button class="tool-btn shop-btn" onclick="selectTool('seed_corn')">🌽 옥수수 씨앗 <span>(25G)</span></button>
+            </div>
+            <button id="end-day-btn" onclick="endDay()">🌙 하루 넘기기 (작물 성장)</button>
+        </div>
+    </div>
+
+    <script>
+        // --- 게임 설정 및 상태 ---
+        const GRID_SIZE = 6;
+        let money = 50;
+        let day = 1;
+        let currentTool = 'hoe';
+        let grid = [];
+
+        const CROPS = {
+            'tomato': { name: '토마토', cost: 10, sell: 25, daysToGrow: 2, stages: ['🌱', '🌿', '🍅'] },
+            'corn': { name: '옥수수', cost: 25, sell: 60, daysToGrow: 4, stages: ['🌱', '🌱', '🌿', '🌽'] }
+        };
+
+        // --- 초기화 ---
+        function initGame() {
+            const gridEl = document.getElementById('farm-grid');
+            for (let r = 0; r < GRID_SIZE; r++) {
+                let row = [];
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    row.push({
+                        tilled: false,
+                        watered: false,
+                        crop: null,
+                        stage: 0,
+                        element: null
+                    });
+                    const tile = document.createElement('div');
+                    tile.classList.add('tile');
+                    tile.onclick = () => handleTileClick(r, c);
+                    gridEl.appendChild(tile);
+                    row[c].element = tile;
+                }
+                grid.push(row);
+            }
+            updateUI();
+        }
+
+        // --- 메인 게임 로직 ---
+        function handleTileClick(row, col) {
+            const tile = grid[row][col];
+
+            switch (currentTool) {
+                case 'hoe':
+                    if (!tile.tilled && !tile.crop) {
+                        tile.tilled = true;
+                        renderTile(row, col);
+                    }
+                    break;
+                case 'water':
+                    if (tile.tilled) {
+                        tile.watered = true;
+                        renderTile(row, col);
+                    }
+                    break;
+                case 'hand':
+                    if (tile.crop) {
+                        const cropData = CROPS[tile.crop];
+                        if (tile.stage === cropData.stages.length - 1) {
+                            money += cropData.sell;
+                            tile.crop = null;
+                            tile.stage = 0;
+                            tile.tilled = false; // 수확 후 땅이 다시 굳음
+                            tile.watered = false;
+                            renderTile(row, col);
+                            updateUI();
+                            alert(`💰 ${cropData.name} 수확! ${cropData.sell}G 획득!`);
+                        }
+                    }
+                    break;
+                case 'seed_tomato':
+                case 'seed_corn':
+                    const cropType = currentTool.split('_')[1];
+                    if (tile.tilled && !tile.crop && money >= CROPS[cropType].cost) {
+                        money -= CROPS[cropType].cost;
+                        tile.crop = cropType;
+                        tile.stage = 0;
+                        renderTile(row, col);
+                        updateUI();
+                    } else if (money < CROPS[cropType].cost) {
+                        alert("돈이 부족합니다!");
+                    }
+                    break;
+            }
+        }
+
+        function endDay() {
+            day++;
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const tile = grid[r][c];
+                    if (tile.crop && tile.watered) {
+                        const cropData = CROPS[tile.crop];
+                        if (tile.stage < cropData.stages.length - 1) {
+                            tile.stage++;
+                        }
+                    }
+                    tile.watered = false; // 매일 아침 물이 마름
+                    renderTile(r, c);
+                }
+            }
+            updateUI();
+            alert(`📅 ${day}일차 아침이 밝았습니다. 작물 상태를 확인하세요!`);
+        }
+
+        // --- UI 및 렌더링 ---
+        function selectTool(tool) {
+            currentTool = tool;
+            document.querySelectorAll('.tool-btn').forEach(btn => btn.classList.remove('active'));
+            event.target.closest('button').classList.add('active');
+        }
+
+        function updateUI() {
+            document.getElementById('money-display').innerText = `💰 ${money} G`;
+            document.getElementById('day-display').innerText = `📅 ${day}일차`;
+        }
+
+        function renderTile(row, col) {
+            const tileData = grid[row][col];
+            const el = tileData.element;
+            el.className = 'tile'; // 클래스 초기화
+            el.innerText = '';
+
+            if (tileData.tilled) el.classList.add('tilled');
+            if (tileData.watered) el.classList.add('watered');
+            
+            if (tileData.crop) {
+                el.innerText = CROPS[tileData.crop].stages[tileData.stage];
+            }
+        }
+
+        // 게임 시작
+        initGame();
+    </script>
+</body>
+</html>
